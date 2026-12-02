@@ -1,10 +1,23 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
 
-# Virtual environments
-.venv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pyright/
+.ruff_cache/
+
+.env
+.env.*
+
+!.env.example
+
+data/artwork/*
+data/rulebooks/*
+data/product_specs/*
+data/vector_db/
+
+outputs/*
+*.log
+
+.DS_Store
+Thumbs.db
