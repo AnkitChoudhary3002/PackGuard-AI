@@ -1,6 +1,6 @@
 import pytest
 
-from packguard.ui import autofill_values, parse_rules
+from packguard.ui import autofill_values, parse_rules, reset_workflow_state
 
 
 def test_parse_rules_accepts_rulebook_wrapper() -> None:
@@ -33,3 +33,23 @@ Jurisdiction: India"""
         "net_quantity": "250g",
         "jurisdiction": "India",
     }
+
+
+def test_reset_workflow_state_clears_previous_review_data() -> None:
+    state: dict[str, object] = {
+        "artwork_text": "Previous artwork",
+        "product_name": "Previous product",
+        "jurisdiction": "India",
+        "rulebook_upload": object(),
+        "extraction_notice": "Done",
+        "extraction_error": "Old error",
+    }
+
+    reset_workflow_state(state)
+
+    assert state["artwork_text"] == ""
+    assert state["product_name"] == ""
+    assert state["jurisdiction"] == ""
+    assert "rulebook_upload" not in state
+    assert "extraction_notice" not in state
+    assert "extraction_error" not in state

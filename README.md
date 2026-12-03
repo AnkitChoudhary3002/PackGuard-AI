@@ -1,51 +1,67 @@
 # PackGuard AI
 
-**Evidence-backed packaging artwork checks for faster, more consistent review.**
+**Evidence-backed packaging-artwork checks with source-traceable rule matching.**
 
-PackGuard AI helps packaging and compliance teams compare label artwork against
-an approved product specification. It extracts readable label text, highlights
-missing or mismatched product information, retrieves relevant source-backed
-rules, and produces a JSON report that a reviewer can inspect.
+PackGuard AI extracts readable packaging text, compares it with approved product
+data, selects the relevant regulatory and company rules, and produces a
+reviewable JSON report. It is designed as a first-pass compliance aid, with
+every rule finding linked to its source and artwork evidence.
 
-> PackGuard AI supports review; it does not make legal applicability decisions.
+> PackGuard AI does not replace legal or regulatory review. Its semantic
+> thresholds are configured workflow policy, not statistically validated legal
+> probabilities.
 
-## The problem
+## What it does
 
-Packaging reviews are often manual, repetitive, and difficult to audit. Teams
-need to check whether artwork includes approved product details—such as the
-product name, net quantity, manufacturer, country of origin, and ingredients—
-while also keeping the underlying regulatory source material close at hand.
+- Extracts text and text-block locations from PDFs and OCR-supported images.
+- Performs deterministic comparisons against product name, net quantity,
+  manufacturer, country of origin, and ingredients.
+- Routes rule sources by market:
+  - `India` / `IN` selects FSSAI rules plus every company rule.
+  - `United States` / `USA` / `US` selects FDA rules plus every company rule.
+- Creates deterministic local hashed-vector embeddings for source-traceable
+  rule chunks and retrieves the most relevant artwork/rule matches.
+- Supports JSON-persisted local vector indexes when `vector_index_path` is
+  supplied to the Python workflow.
+- Evaluates structured mandatory rule conditions for licence number, net
+  quantity, ingredients, allergens, and manufacturer address.
+- Shows source sets, candidate rules, rule evidence, semantic probability,
+  calibration state, and final rationale in Streamlit and report JSON.
 
-That process is slow and prone to missed differences when artwork changes late
-in the release cycle. PackGuard AI creates a repeatable first-pass check with
-clear evidence for every result:
+## Decision policy
 
-- **PASS** — approved information was found in the extracted artwork text.
-- **FAIL** — approved information was not found.
-- **HUMAN REVIEW** — text was unavailable or a human needs to confirm it.
+Deterministic product and structured-rule checks remain part of every final
+decision. For semantic rules, the configured score policy is:
+
+| Semantic probability | Result |
+| --- | --- |
+| Below 40% | `FAIL` |
+| 40% through 70%, inclusive | `HUMAN REVIEW` |
+| Above 70% | `PASS` |
+
+The displayed score is a local retrieval-similarity score used by this policy.
+It should be validated and recalibrated against labelled compliance decisions
+before it is treated as a measured probability.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    artwork["Packaging artwork<br/>PDF, PNG, JPG, WEBP"] --> extraction["Extraction"]
-    extraction -->|PDF| pdf["PyMuPDF<br/>text and text-block locations"]
-    extraction -->|Image| ocr["Tesseract OCR<br/>preprocessing and text"]
-    pdf --> artwork_data["Artwork data"]
-    ocr --> artwork_data
+    artwork["Artwork PDF or image"] --> extraction["PDF extraction / OCR"]
+    extraction --> product["Artwork text and product data"]
+    product --> product_checks["Deterministic product checks"]
 
-    specification["Approved product<br/>specification"] --> validator["Deterministic validator"]
-    artwork_data --> validator
-    validator --> findings["PASS / FAIL / REVIEW<br/>findings and evidence"]
+    market["Jurisdiction"] --> router["FSSAI or FDA router"]
+    company["Company rules"] --> router
+    rulebook["JSON or text-PDF rulebook"] --> chunks["Source-traceable rule chunks"]
+    chunks --> router
+    router --> vector["Local vector retrieval"]
+    product --> vector
+    vector --> rule_checks["Structured + semantic rule evaluation"]
 
-    rulebook["Rulebook<br/>JSON or text PDF"] --> ingestion["Rule ingestion"]
-    query["Jurisdiction and optional query"] --> retrieval["Rule retriever"]
-    ingestion --> retrieval
-    retrieval --> rules["Source-backed<br/>candidate rules"]
-
-    findings --> report["Compliance report"]
-    rules --> report
-    report --> output["Streamlit interface<br/>and downloadable JSON"]
+    product_checks --> decision["PASS / FAIL / HUMAN REVIEW"]
+    rule_checks --> decision
+    decision --> report["Streamlit output + JSON report"]
 ```
 
 ## Tech stack
@@ -53,79 +69,104 @@ flowchart LR
 | Area | Technology |
 | --- | --- |
 | Application UI | Streamlit |
-| Language and data models | Python 3.11+, Pydantic |
+| Models and validation | Python 3.11+, Pydantic |
 | PDF extraction | PyMuPDF |
 | Image OCR | Tesseract OCR via pytesseract |
 | Image preprocessing | Pillow |
+| Local semantic retrieval | Deterministic hashed-vector index |
 | Dependency management | uv |
 | Quality checks | pytest, Ruff, Pyright |
 
-## How to use PackGuard AI
+## Getting started
 
-### 1. Install prerequisites
+### Prerequisites
 
 Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later. For PNG,
 JPG, JPEG, or WEBP artwork, install
-[Tesseract OCR](https://github.com/tesseract-ocr/tesseract); PDF text
-extraction does not require it.
+[Tesseract OCR](https://github.com/tesseract-ocr/tesseract). PDF text
+extraction does not require Tesseract.
 
-### 2. Install the project dependencies
-
-From the repository root:
+### Install and run
 
 ```powershell
 uv sync
-```
-
-### 3. Start the application
-
-```powershell
 uv run streamlit run src/packguard/ui.py
 ```
 
-Streamlit will open the app in your browser.
+### Run a review
 
-### 4. Run a compliance review
+1. Upload packaging artwork and choose **Extract text and auto-fill**.
+2. Review the extracted data and provide approved product details.
+3. Enter a jurisdiction: `India`/`IN` or `United States`/`USA`/`US`.
+4. Optionally provide a rule query to focus retrieval.
+5. Upload a JSON or text-PDF rulebook.
+6. Select **Run compliance workflow**.
+7. Review the overall decision, deterministic findings, selected sources,
+   semantic probabilities, and source evidence. Download the JSON report when
+   needed.
 
-1. Upload packaging artwork (`.pdf`, `.png`, `.jpg`, `.jpeg`, or `.webp`).
-2. Select **Extract text and auto-fill**. Review and correct the extracted
-   values—OCR and source PDFs may contain imperfect text.
-3. Enter the approved product name and category; add net quantity,
-   manufacturer, country of origin, and ingredients when they are available.
-4. Enter a jurisdiction (for example, `India` or `IN`) and optionally a rule
-   query such as `net quantity ingredients`.
-5. Upload an optional rulebook as structured JSON or a text-based PDF.
-6. Select **Run compliance workflow**, review the findings and candidate rules,
-   then download the JSON report if needed.
+If no rulebook is uploaded, the app still runs product-specification checks,
+but it cannot calculate semantic rule probabilities.
 
 ## Rulebook JSON format
 
-The rulebook uploader accepts either a list of rules or an object containing a
-`rules` list. Each rule retains source information for traceability.
+The uploader accepts either a list of rules or an object containing `rules`.
+Required source fields preserve traceability. `source_type`, `mandatory`,
+`rule_type`, and `condition` enable source routing and structured evaluation.
 
 ```json
 {
   "rules": [
     {
-      "rule_id": "IN-001",
+      "rule_id": "FSSAI-NET-001",
       "title": "Net quantity declaration",
-      "description": "Example source text for a required declaration.",
-      "jurisdiction": "India",
-      "source_document": "example-rulebook.pdf",
+      "description": "Net quantity must be displayed on packaging.",
+      "jurisdiction": "FSSAI",
+      "source_document": "fssai-labelling.pdf",
       "source_page": 12,
-      "source_section": "3.2"
+      "source_section": "3.2",
+      "source_type": "regulatory",
+      "mandatory": true,
+      "rule_type": "net_quantity",
+      "condition": {
+        "field": "net_quantity",
+        "required": true
+      }
+    },
+    {
+      "rule_id": "COMPANY-001",
+      "title": "Company brand presentation",
+      "description": "Approved brand presentation is required.",
+      "jurisdiction": "GLOBAL",
+      "source_document": "company-brand-standard.json",
+      "source_type": "company",
+      "mandatory": true,
+      "rule_type": "semantic"
     }
   ]
 }
 ```
 
-## What the MVP does—and does not do
+`source_type: "company"` rules are evaluated for every jurisdiction. Use
+`FSSAI` as the jurisdiction for Indian regulatory rules and `FDA` for United
+States regulatory rules.
 
-The current MVP performs deterministic text comparisons against the approved
-product specification and keyword-based retrieval of candidate rules. It does
-not infer visual content, interpret legal requirements, or determine whether a
-retrieved regulation applies to a specific product. Final compliance decisions
-remain with qualified human reviewers.
+## Python workflow
+
+Use `run_compliance_workflow` directly when integrating PackGuard AI into
+another service. Pass a `vector_index_path` to persist the local rule index.
+
+```python
+result = run_compliance_workflow(
+    artwork=artwork,
+    product=product,
+    rules=rules,
+    jurisdiction="India",
+    vector_index_path="data/rulebooks/local-index.json",
+)
+
+print(result.decision)
+```
 
 ## Data layout
 

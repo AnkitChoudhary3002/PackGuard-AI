@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import MutableMapping
 from typing import Any, cast
 
 import streamlit as st
@@ -69,6 +70,26 @@ def parse_rules(payload: bytes) -> list[RegulatoryRule]:
     return _RULE_LIST_ADAPTER.validate_python(records)
 
 
+def reset_workflow_state(state: MutableMapping[str, Any]) -> None:
+    """Clear a completed review before a different artwork is processed."""
+    state.update(_DEFAULTS)
+    for key in (
+        "extraction_error",
+        "extraction_notice",
+        "extraction_warnings",
+        "rulebook_upload",
+    ):
+        state.pop(key, None)
+
+
+def _reset_for_new_artwork() -> None:
+    """File-uploader callback: a new artwork always starts a fresh review."""
+    reset_workflow_state(cast(MutableMapping[str, Any], st.session_state))
+    st.session_state["new_artwork_notice"] = (
+        "New artwork selected. Previous review data has been cleared."
+    )
+
+
 def _load_artwork(upload: Any) -> None:
     data, name = upload.getvalue(), upload.name
     result = (
@@ -86,6 +107,7 @@ def _load_artwork(upload: Any) -> None:
     st.session_state.update(autofill_values(result.extracted_text))
     st.session_state["extraction_notice"] = "Text extraction completed."
     st.session_state["extraction_warnings"] = []
+    st.session_state.pop("new_artwork_notice", None)
 
 
 def _extract_and_autofill() -> None:
@@ -135,6 +157,7 @@ def main() -> None:
         "Artwork file",
         type=["pdf", "png", "jpg", "jpeg", "webp"],
         key="artwork_upload",
+        on_change=_reset_for_new_artwork,
     )
     st.button(
         "Extract text and auto-fill",
@@ -145,6 +168,8 @@ def main() -> None:
         st.error(error)
     if notice := st.session_state.get("extraction_notice"):
         st.success(notice)
+    if notice := st.session_state.get("new_artwork_notice"):
+        st.info(notice)
     for warning in st.session_state.get("extraction_warnings", []):
         st.warning(warning)
 
@@ -170,7 +195,9 @@ def main() -> None:
             placeholder="e.g. net quantity ingredients",
         )
         rulebook = st.file_uploader(
-            "Rulebook JSON or text PDF (optional)", type=["json", "pdf"]
+            "Rulebook JSON or text PDF (optional)",
+            type=["json", "pdf"],
+            key="rulebook_upload",
         )
         submitted = st.form_submit_button("Run compliance workflow")
 
