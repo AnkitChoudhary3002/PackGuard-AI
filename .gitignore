@@ -12,8 +12,15 @@ __pycache__/
 !.env.example
 
 data/artwork/*
+!data/artwork/.gitkeep
 data/rulebooks/*
+!data/rulebooks/.gitkeep
 data/product_specs/*
+!data/product_specs/.gitkeep
+data/cases/*
+!data/cases/.gitkeep
+!data/cases/**/
+!data/cases/**/.gitkeep
 data/vector_db/
 
 outputs/*
