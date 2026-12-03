@@ -28,24 +28,24 @@ clear evidence for every result:
 
 ```mermaid
 flowchart LR
-    A[Packaging artwork<br/>PDF, PNG, JPG, WEBP] --> B{Extraction}
-    B -->|PDF| C[PyMuPDF<br/>text + text-block locations]
-    B -->|Image| D[Tesseract OCR<br/>preprocessing + text]
-    C --> E[Artwork data]
-    D --> E
+    artwork["Packaging artwork<br/>PDF, PNG, JPG, WEBP"] --> extraction["Extraction"]
+    extraction -->|PDF| pdf["PyMuPDF<br/>text and text-block locations"]
+    extraction -->|Image| ocr["Tesseract OCR<br/>preprocessing and text"]
+    pdf --> artwork_data["Artwork data"]
+    ocr --> artwork_data
 
-    F[Approved product<br/>specification] --> G[Deterministic validator]
-    E --> G
-    G --> H[PASS / FAIL / REVIEW<br/>findings + evidence]
+    specification["Approved product<br/>specification"] --> validator["Deterministic validator"]
+    artwork_data --> validator
+    validator --> findings["PASS / FAIL / REVIEW<br/>findings and evidence"]
 
-    I[Rulebook<br/>JSON or text PDF] --> J[Rule ingestion]
-    K[Jurisdiction + optional query] --> L[Rule retriever]
-    J --> L
-    L --> M[Source-backed<br/>candidate rules]
+    rulebook["Rulebook<br/>JSON or text PDF"] --> ingestion["Rule ingestion"]
+    query["Jurisdiction and optional query"] --> retrieval["Rule retriever"]
+    ingestion --> retrieval
+    retrieval --> rules["Source-backed<br/>candidate rules"]
 
-    H --> N[Compliance report]
-    M --> N
-    N --> O[Streamlit interface<br/>and downloadable JSON]
+    findings --> report["Compliance report"]
+    rules --> report
+    report --> output["Streamlit interface<br/>and downloadable JSON"]
 ```
 
 ## Tech stack
