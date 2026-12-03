@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import re
+
+from packguard.models import (
+    ArtworkData,
+    ComplianceFinding,
+    FindingSeverity,
+    FindingStatus,
+    ProductSpecification,
+)
+
+_NON_ALPHANUMERIC_RE = re.compile(r"[^a-z0-9]+")
+_NUMERIC_UNIT_SPACE_RE = re.compile(r"(?<=\d)\s+(?=[a-z])")
+
+
+def _normalize(text: str) -> str:
+    normalized = " ".join(_NON_ALPHANUMERIC_RE.sub(" ", text.casefold()).split())
+    return _NUMERIC_UNIT_SPACE_RE.sub("", normalized)
+
+
+def _contains(artwork_text: str, expected_value: str) -> bool:
+    return _normalize(expected_value) in _normalize(artwork_text)
+
+
+def _review_finding(check_id: str, field_name: str) -> ComplianceFinding:
+    return ComplianceFinding(
+        check_id=check_id,
+        status=FindingStatus.REVIEW,
+        explanation=(
+            f"Cannot verify {field_name} because the artwork contains no "
+            "extractable text."
+        ),
+        evidence=[],
+    )
+
+
+def _match_finding(
+    *,
+    check_id: str,
+    field_name: str,
+    expected_value: str,
+    artwork_text: str,
+) -> ComplianceFinding:
+    if _contains(artwork_text, expected_value):
+        return ComplianceFinding(
+            check_id=check_id,
+            status=FindingStatus.PASS,
+            explanation=f"Artwork text contains the approved {field_name}.",
+            evidence=[f"Approved {field_name}: {expected_value}"],
+        )
+
+    return ComplianceFinding(
+        check_id=check_id,
+        status=FindingStatus.FAIL,
+        severity=FindingSeverity.MEDIUM,
+        explanation=f"Artwork text does not contain the approved {field_name}.",
+        evidence=[f"Approved {field_name}: {expected_value}"],
+    )
+
+
+def validate_product_specification(
+    artwork: ArtworkData,
+    product: ProductSpecification,
+) -> list[ComplianceFinding]:
+    """Compare supported product fields against extracted artwork text.
+
+    This is a deterministic text comparison only. It returns ``REVIEW`` when
+    no text was extracted, and does not infer visual content or regulatory
+    applicability.
+    """
+    checks: list[tuple[str, str, str]] = [
+        ("PRODUCT-NAME", "product name", product.product_name),
+    ]
+    if product.net_quantity is not None:
+        checks.append(("PRODUCT-NET-QUANTITY", "net quantity", product.net_quantity))
+    if product.manufacturer is not None:
+        checks.append(("PRODUCT-MANUFACTURER", "manufacturer", product.manufacturer))
+
+    if not artwork.extracted_text.strip():
+        return [
+            _review_finding(check_id, field_name) for check_id, field_name, _ in checks
+        ] + (
+            [_review_finding("PRODUCT-INGREDIENTS", "ingredients")]
+            if product.ingredients
+            else []
+        )
+
+    findings = [
+        _match_finding(
+            check_id=check_id,
+            field_name=field_name,
+            expected_value=expected_value,
+            artwork_text=artwork.extracted_text,
+        )
+        for check_id, field_name, expected_value in checks
+    ]
+
+    if product.ingredients:
+        missing_ingredients = [
+            ingredient
+            for ingredient in product.ingredients
+            if not _contains(artwork.extracted_text, ingredient)
+        ]
+        if missing_ingredients:
+            findings.append(
+                ComplianceFinding(
+                    check_id="PRODUCT-INGREDIENTS",
+                    status=FindingStatus.FAIL,
+                    severity=FindingSeverity.MEDIUM,
+                    explanation="Artwork text is missing approved ingredient entries.",
+                    evidence=[
+                        "Missing approved ingredients: "
+                        + ", ".join(missing_ingredients)
+                    ],
+                )
+            )
+        else:
+            findings.append(
+                ComplianceFinding(
+                    check_id="PRODUCT-INGREDIENTS",
+                    status=FindingStatus.PASS,
+                    explanation="Artwork text contains all approved ingredients.",
+                    evidence=[
+                        "Approved ingredients: " + ", ".join(product.ingredients)
+                    ],
+                )
+            )
+
+    return findings
