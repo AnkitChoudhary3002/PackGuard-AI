@@ -1,5 +1,5 @@
-
 from pathlib import Path
+from typing import Any
 
 import pymupdf
 
@@ -19,7 +19,7 @@ def extract_pdf(
     display_name = filename or (path.name if path is not None else "artwork.pdf")
 
     try:
-        document = (
+        document: Any = (
             pymupdf.open(stream=pdf_path, filetype="pdf")
             if isinstance(pdf_path, bytes)
             else pymupdf.open(path)
@@ -37,7 +37,8 @@ def extract_pdf(
         pages: list[ArtworkPage] = []
         all_text: list[str] = []
 
-        for page_number, page in enumerate(document, start=1):
+        for page_number in range(1, len(document) + 1):
+            page: Any = document.load_page(page_number - 1)
             text_blocks: list[ArtworkTextBlock] = []
 
             for block in page.get_text("blocks"):

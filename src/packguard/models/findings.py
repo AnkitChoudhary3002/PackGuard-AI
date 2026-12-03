@@ -29,3 +29,4 @@ class ComplianceFinding(BaseModel):
     evidence: list[str] = Field(default_factory=list)
 
     artwork_page: int | None = Field(default=None, ge=1)
+    artwork_bbox: tuple[float, float, float, float] | None = None

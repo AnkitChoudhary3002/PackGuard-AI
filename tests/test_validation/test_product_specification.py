@@ -1,5 +1,7 @@
 from packguard.models import (
     ArtworkData,
+    ArtworkPage,
+    ArtworkTextBlock,
     FindingSeverity,
     FindingStatus,
     ProductSpecification,
@@ -53,7 +55,10 @@ def test_validate_product_specification_reports_mismatches_with_evidence() -> No
 
     assert all(finding.status == FindingStatus.FAIL for finding in findings)
     assert all(finding.severity == FindingSeverity.MEDIUM for finding in findings)
-    assert findings[-1].evidence == ["Missing approved ingredients: Sugar"]
+    assert findings[-1].evidence == [
+        "Missing approved ingredients: Sugar",
+        "Artwork text inspected: Other Snack | Net Quantity: 250 g | Ingredients: Salt",
+    ]
 
 
 def test_validate_product_specification_returns_review_without_artwork_text() -> None:
@@ -88,3 +93,29 @@ def test_validate_product_specification_skips_unspecified_optional_fields() -> N
     assert len(findings) == 1
     assert findings[0].check_id == "PRODUCT-NAME"
     assert findings[0].status == FindingStatus.PASS
+
+
+def test_validate_product_specification_links_a_match_to_its_artwork_block() -> None:
+    artwork = ArtworkData(
+        filename="label.pdf",
+        page_count=1,
+        extracted_text="Example Snack",
+        pages=[
+            ArtworkPage(
+                page_number=1,
+                text_blocks=[
+                    ArtworkTextBlock(
+                        text="Example Snack",
+                        bbox=(10.0, 20.0, 100.0, 40.0),
+                    )
+                ],
+            )
+        ],
+    )
+    product = ProductSpecification(product_name="Example Snack", category="Food")
+
+    finding = validate_product_specification(artwork, product)[0]
+
+    assert finding.artwork_page == 1
+    assert finding.artwork_bbox == (10.0, 20.0, 100.0, 40.0)
+    assert "Artwork text: Example Snack" in finding.evidence

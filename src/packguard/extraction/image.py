@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -10,6 +11,8 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageErr
 from packguard.models import ArtworkData
 
 _WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9%]+")
+_SHORT_LABEL_VALUES = {"g", "kg", "mg", "ml", "l", "%", "₹"}
 
 
 def _prepare_for_ocr(image: Image.Image) -> Image.Image:
@@ -29,6 +32,31 @@ def _configure_tesseract() -> None:
         pytesseract.pytesseract.tesseract_cmd = str(_WINDOWS_TESSERACT)
 
 
+def _is_ocr_noise_line(line: str) -> bool:
+    """Reject obvious edge and texture artifacts without removing label units."""
+    stripped = line.strip()
+    if stripped.casefold() in _SHORT_LABEL_VALUES:
+        return False
+
+    tokens = _TOKEN_RE.findall(stripped)
+    if not tokens:
+        return True
+    if all(len(token) <= 2 for token in tokens) and not any(
+        character.isdigit() for character in stripped
+    ):
+        return True
+
+    single_character_tokens = sum(len(token) == 1 for token in tokens)
+    return single_character_tokens >= 3 and single_character_tokens * 2 >= len(tokens)
+
+
+def _clean_ocr_text(text: str) -> str:
+    """Remove clearly implausible OCR noise while retaining meaningful text."""
+    return "\n".join(
+        line.strip() for line in text.splitlines() if not _is_ocr_noise_line(line)
+    )
+
+
 def extract_image(data: bytes, filename: str) -> ArtworkData:
     """Extract text from an uploaded raster artwork image using OCR."""
     try:
@@ -36,13 +64,14 @@ def extract_image(data: bytes, filename: str) -> ArtworkData:
             _configure_tesseract()
             # Packaging is a sparse, multi-column layout rather than one text
             # block. PSM 11 avoids interpreting panel borders as characters.
-            text = cast(
+            raw_text = cast(
                 str,
                 pytesseract.image_to_string(  # type: ignore[reportUnknownMemberType]
                     _prepare_for_ocr(image),
                     config="--oem 3 --psm 11 -c preserve_interword_spaces=1",
                 ),
-            ).strip()
+            )
+            text = _clean_ocr_text(raw_text)
     except UnidentifiedImageError as exc:
         raise ValueError(f"Unable to read image: {filename}") from exc
     except pytesseract.TesseractNotFoundError as exc:

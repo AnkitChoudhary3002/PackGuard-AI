@@ -4,6 +4,7 @@ import re
 
 from packguard.models import (
     ArtworkData,
+    ArtworkTextBlock,
     ComplianceFinding,
     FindingSeverity,
     FindingStatus,
@@ -23,6 +24,26 @@ def _contains(artwork_text: str, expected_value: str) -> bool:
     return _normalize(expected_value) in _normalize(artwork_text)
 
 
+def _matching_block(
+    artwork: ArtworkData, expected_value: str
+) -> tuple[int, ArtworkTextBlock] | None:
+    for page in artwork.pages:
+        for block in page.text_blocks:
+            if _contains(block.text, expected_value):
+                return page.page_number, block
+    return None
+
+
+def _observed_evidence(
+    artwork: ArtworkData, expected_value: str
+) -> tuple[list[str], int | None, tuple[float, float, float, float] | None]:
+    match = _matching_block(artwork, expected_value)
+    if match is not None:
+        page_number, block = match
+        return [f"Artwork text: {block.text}"], page_number, block.bbox
+    return [f"Artwork text: {artwork.extracted_text}"], None, None
+
+
 def _review_finding(check_id: str, field_name: str) -> ComplianceFinding:
     return ComplianceFinding(
         check_id=check_id,
@@ -40,14 +61,17 @@ def _match_finding(
     check_id: str,
     field_name: str,
     expected_value: str,
-    artwork_text: str,
+    artwork: ArtworkData,
 ) -> ComplianceFinding:
-    if _contains(artwork_text, expected_value):
+    if _contains(artwork.extracted_text, expected_value):
+        evidence, page_number, bbox = _observed_evidence(artwork, expected_value)
         return ComplianceFinding(
             check_id=check_id,
             status=FindingStatus.PASS,
             explanation=f"Artwork text contains the approved {field_name}.",
-            evidence=[f"Approved {field_name}: {expected_value}"],
+            evidence=[f"Approved {field_name}: {expected_value}", *evidence],
+            artwork_page=page_number,
+            artwork_bbox=bbox,
         )
 
     return ComplianceFinding(
@@ -55,7 +79,10 @@ def _match_finding(
         status=FindingStatus.FAIL,
         severity=FindingSeverity.MEDIUM,
         explanation=f"Artwork text does not contain the approved {field_name}.",
-        evidence=[f"Approved {field_name}: {expected_value}"],
+        evidence=[
+            f"Approved {field_name}: {expected_value}",
+            f"Artwork text inspected: {artwork.extracted_text}",
+        ],
     )
 
 
@@ -93,7 +120,7 @@ def validate_product_specification(
             check_id=check_id,
             field_name=field_name,
             expected_value=expected_value,
-            artwork_text=artwork.extracted_text,
+            artwork=artwork,
         )
         for check_id, field_name, expected_value in checks
     ]
@@ -113,7 +140,8 @@ def validate_product_specification(
                     explanation="Artwork text is missing approved ingredient entries.",
                     evidence=[
                         "Missing approved ingredients: "
-                        + ", ".join(missing_ingredients)
+                        + ", ".join(missing_ingredients),
+                        f"Artwork text inspected: {artwork.extracted_text}",
                     ],
                 )
             )
@@ -124,7 +152,8 @@ def validate_product_specification(
                     status=FindingStatus.PASS,
                     explanation="Artwork text contains all approved ingredients.",
                     evidence=[
-                        "Approved ingredients: " + ", ".join(product.ingredients)
+                        "Approved ingredients: " + ", ".join(product.ingredients),
+                        *_observed_evidence(artwork, product.ingredients[0])[0],
                     ],
                 )
             )
