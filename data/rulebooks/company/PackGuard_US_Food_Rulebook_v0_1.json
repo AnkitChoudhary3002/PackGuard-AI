@@ -1,0 +1,212 @@
+{
+  "rulebook_id": "PACKGUARD-US-FOOD-PACKAGING-PROPOSED-001",
+  "version": "0.1.0",
+  "status": "proposed_not_company_approved",
+  "jurisdiction": "US",
+  "product_scope": {
+    "product_name": "Granola Berry Crunch",
+    "brand": "Dancing Fish",
+    "market": "United States",
+    "pack_type": "carton",
+    "declared_net_quantity": "480g"
+  },
+  "rule_classes": {
+    "regulatory": "Public legal/regulatory source; applicability requires review",
+    "company_policy": "Proposed PackGuard internal control; not confirmed company policy",
+    "product_spec": "Approved values supplied by product owner"
+  },
+  "principles": [
+    "Regulatory requirements take precedence over internal policy.",
+    "A company policy may be stricter than law but may not relax legal requirements.",
+    "Every rule and finding must preserve source and evidence traceability.",
+    "Use REVIEW when source data or legal applicability is uncertain.",
+    "Never fabricate a regulatory requirement, company policy, or product specification."
+  ],
+  "rules": [
+    {
+      "rule_id": "US-FDA-IDENTITY-001",
+      "category": "identity",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.3",
+      "requirement": "The principal display panel must bear a statement of identity for the packaged food.",
+      "check_type": "visual_text_presence",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Confirm the common/usual or otherwise appropriate descriptive food name is present on the principal display panel and is consistent with the approved product identity.",
+      "evidence_required": [
+        "artwork_front_panel",
+        "approved_product_name"
+      ],
+      "automation": "deterministic_text_match_plus_human_review",
+      "source_url": "https://www.law.cornell.edu/cfr/text/21/101.3"
+    },
+    {
+      "rule_id": "US-FDA-INGREDIENTS-001",
+      "category": "ingredients",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.4",
+      "requirement": "Ingredients generally must be declared by common or usual name in descending order of predominance by weight, subject to applicable exceptions.",
+      "check_type": "text_and_order_review",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Compare artwork ingredient declaration with approved formula; flag missing, extra, renamed, or out-of-order ingredients. Ingredient order cannot be confirmed from artwork and spec alone unless formula weights are supplied.",
+      "evidence_required": [
+        "artwork_ingredient_statement",
+        "approved_formula_with_weights"
+      ],
+      "automation": "exact_comparison_where_data_available_else_review",
+      "source_url": "https://www.law.cornell.edu/cfr/text/21/101.4"
+    },
+    {
+      "rule_id": "US-FDA-ALLERGEN-001",
+      "category": "allergens",
+      "jurisdiction": "US",
+      "source": "FD&C Act section 403(w); FDA Food Allergies guidance",
+      "requirement": "Major food allergens used as ingredients must be identified by food-source name; tree nut type must be specified. Nine major allergens include milk, egg, fish, Crustacean shellfish, tree nuts, peanuts, wheat, soybeans, and sesame.",
+      "check_type": "ingredient_allergen_crosscheck",
+      "severity": "critical",
+      "status": "active_candidate",
+      "company_interpretation": "Cross-check every ingredient and subingredient against the nine major allergens and verify source-specific declaration. Advisory 'may contain' wording is not a substitute for declaring an allergen intentionally used as an ingredient.",
+      "evidence_required": [
+        "artwork_ingredients",
+        "artwork_allergen_statement",
+        "supplier_allergen_matrix"
+      ],
+      "automation": "rule_based_crosscheck_plus_human_review",
+      "source_url": "https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies"
+    },
+    {
+      "rule_id": "US-FDA-NETQTY-001",
+      "category": "net_quantity",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.7",
+      "requirement": "Principal display panel must declare net quantity; solid food is declared by weight. US customary weight units and placement/formatting rules apply.",
+      "check_type": "text_presence_and_layout",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Check that the approved net contents value is present on the PDP, expressed in the required US customary form and with compliant prominence, separation and placement. Metric may be supplementary; verify exact package class and current rule text.",
+      "evidence_required": [
+        "artwork_pdp",
+        "approved_net_weight"
+      ],
+      "automation": "text_match_plus_visual_review",
+      "source_url": "https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol2/xhtml/CFR-2025-title21-vol2-sec101-7.html"
+    },
+    {
+      "rule_id": "US-FDA-MANUFACTURER-001",
+      "category": "responsible_firm",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.5",
+      "requirement": "Label must conspicuously state the name and place of business of manufacturer, packer, or distributor; place of business generally includes street address, city, state, ZIP, subject to stated exception.",
+      "check_type": "text_presence",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Require approved legal business name and complete address or documented basis for address omission; if another party manufactures the food, qualify the relationship accurately.",
+      "evidence_required": [
+        "artwork_responsible_firm_statement",
+        "approved_legal_entity_address"
+      ],
+      "automation": "field_presence_plus_human_review",
+      "source_url": "https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol2/xhtml/CFR-2025-title21-vol2-sec101-5.html"
+    },
+    {
+      "rule_id": "US-FDA-NUTRITION-001",
+      "category": "nutrition_facts",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.9",
+      "requirement": "Nutrition labeling must follow required format, serving-size basis, nutrient declarations, and applicable rounding and %DV rules.",
+      "check_type": "structured_numeric_comparison",
+      "severity": "critical",
+      "status": "active_candidate",
+      "company_interpretation": "Compare serving size, servings per container, calories, nutrient amounts and %DV to approved nutrition data and check required format. Do not infer missing units or silently repair values.",
+      "evidence_required": [
+        "artwork_nutrition_panel",
+        "approved_nutrition_spec",
+        "serving_size_basis"
+      ],
+      "automation": "deterministic_numeric_comparison_plus_visual_review",
+      "source_url": "https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol2/xhtml/CFR-2025-title21-vol2-part101.html"
+    },
+    {
+      "rule_id": "US-FDA-NO-ADDED-SUGAR-001",
+      "category": "claims",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.60(c)(2)",
+      "requirement": "The terms 'no added sugar', 'without added sugar', or 'no sugar added' may be used only when the specified conditions are met, including no sugars or ingredients containing added sugars added during processing or packaging.",
+      "check_type": "claim_ingredient_crosscheck",
+      "severity": "critical",
+      "status": "active_candidate",
+      "company_interpretation": "Flag any no-added-sugar claim when the approved ingredient/formula data contains added sweeteners or other sugar-containing ingredients added during processing; require regulatory review of processing and ingredient details.",
+      "evidence_required": [
+        "artwork_claim",
+        "full_formula",
+        "processing_details"
+      ],
+      "automation": "candidate_flag_plus_regulatory_review",
+      "source_url": "https://www.law.cornell.edu/cfr/text/21/101.60"
+    },
+    {
+      "rule_id": "USDA-ORGANIC-001",
+      "category": "organic_claims",
+      "jurisdiction": "US",
+      "source": "7 CFR Part 205; USDA AMS organic labeling guidance",
+      "requirement": "Organic terminology and USDA seal use depend on organic category, ingredient composition, certification and labeling requirements; USDA seal is permitted only for products in eligible categories (100% organic or organic, generally 95%+).",
+      "check_type": "claim_certification_crosscheck",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Verify certification status, organic percentage/category, ingredient organic designations, certifier information and seal eligibility against current certificate and label approval.",
+      "evidence_required": [
+        "organic_certificate",
+        "formula_organic_percentages",
+        "artwork_seal",
+        "certifier_approval"
+      ],
+      "automation": "document_validation_plus_human_review",
+      "source_url": "https://www.ams.usda.gov/services/organic-certification/international-trade/labeling-requirements-US-organic-market"
+    },
+    {
+      "rule_id": "US-FDA-SERVINGSIZE-001",
+      "category": "serving_size",
+      "jurisdiction": "US",
+      "source": "21 CFR 101.9(b)",
+      "requirement": "Serving size is based on applicable reference amount and must use required common household measure with metric equivalent, subject to exceptions.",
+      "check_type": "numeric_and_format_check",
+      "severity": "high",
+      "status": "active_candidate",
+      "company_interpretation": "Check serving size basis and displayed household/metric units against product category and serving-size calculation; package servings should reconcile with net contents within appropriate rounding.",
+      "evidence_required": [
+        "artwork_serving_size",
+        "net_quantity",
+        "product_category_reference_amount"
+      ],
+      "automation": "deterministic_calculation_plus_review",
+      "source_url": "https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol2/xhtml/CFR-2025-title21-vol2-part101.html"
+    },
+    {
+      "rule_id": "US-FDA-BARCODE-001",
+      "category": "barcode",
+      "jurisdiction": "US",
+      "source": "Internal quality control proposal; not a standalone FDA food-labeling rule",
+      "requirement": "Barcode digits and check digit should match the approved GTIN/UPC master data.",
+      "check_type": "checksum_and_master_data_match",
+      "severity": "medium",
+      "status": "proposed_company_control",
+      "company_interpretation": "Validate UPC-A checksum and compare full number with approved master data; checksum alone does not prove ownership or product assignment.",
+      "evidence_required": [
+        "artwork_barcode_digits",
+        "approved_gtin_master"
+      ],
+      "automation": "deterministic"
+    }
+  ],
+  "known_source_gaps": [
+    "final_signed_formula",
+    "nutrition_analysis_basis",
+    "allergen_supplier_matrix",
+    "organic_certificate_and_percentage",
+    "responsible_firm_full_address",
+    "approved_gtin_master",
+    "released_artwork_file"
+  ],
+  "external_research_as_of": "2026-12-03"
+}
