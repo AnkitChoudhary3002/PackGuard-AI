@@ -7,12 +7,52 @@ import streamlit as st
 from pydantic import TypeAdapter, ValidationError
 
 from packguard.agents import run_compliance_workflow
-from packguard.models import ArtworkData, ProductSpecification, RegulatoryRule
+from packguard.extraction import detect_label_fields, extract_image, extract_pdf
+from packguard.models import (
+    ArtworkData,
+    FindingStatus,
+    ProductSpecification,
+    RegulatoryRule,
+)
 from packguard.reporting import build_compliance_report
+from packguard.rules import ingest_rulebook_pdf_bytes
 
 _RULE_LIST_ADAPTER: TypeAdapter[list[RegulatoryRule]] = TypeAdapter(
     list[RegulatoryRule]
 )
+_DEFAULTS = {
+    "artwork_filename": "artwork.pdf",
+    "artwork_pages": 1,
+    "artwork_text": "",
+    "product_name": "",
+    "category": "",
+    "brand_name": "",
+    "net_quantity": "",
+    "manufacturer": "",
+    "country": "",
+    "ingredients": "",
+    "jurisdiction": "",
+    "rule_query": "",
+}
+
+
+def autofill_values(extracted_text: str) -> dict[str, str]:
+    """Return non-empty form values detected from OCR or PDF text."""
+    fields = detect_label_fields(extracted_text)
+    return {
+        key: value
+        for key, value in {
+            "product_name": fields.product_name,
+            "category": fields.category,
+            "brand_name": fields.brand_name,
+            "net_quantity": fields.net_quantity,
+            "manufacturer": fields.manufacturer,
+            "country": fields.country,
+            "jurisdiction": fields.jurisdiction,
+            "ingredients": "\n".join(fields.ingredients),
+        }.items()
+        if value
+    }
 
 
 def parse_rules(payload: bytes) -> list[RegulatoryRule]:
@@ -20,69 +60,165 @@ def parse_rules(payload: bytes) -> list[RegulatoryRule]:
     if isinstance(raw_payload, list):
         records = cast(list[Any], raw_payload)
     elif isinstance(raw_payload, dict):
-        payload_dict = cast(dict[str, Any], raw_payload)
-        raw_rules = payload_dict.get("rules")
-        if not isinstance(raw_rules, list):
+        rule_records = cast(dict[str, Any], raw_payload).get("rules")
+        if not isinstance(rule_records, list):
             raise ValueError("Rulebook JSON must be a list or contain a 'rules' list.")
-        records = cast(list[Any], raw_rules)
+        records = cast(list[Any], rule_records)
     else:
         raise ValueError("Rulebook JSON must be a list or contain a 'rules' list.")
     return _RULE_LIST_ADAPTER.validate_python(records)
 
 
+def _load_artwork(upload: Any) -> None:
+    data, name = upload.getvalue(), upload.name
+    result = (
+        extract_pdf(data, name)
+        if name.lower().endswith(".pdf")
+        else extract_image(data, name)
+    )
+    st.session_state.update(
+        {
+            "artwork_filename": name,
+            "artwork_pages": result.page_count,
+            "artwork_text": result.extracted_text,
+        }
+    )
+    st.session_state.update(autofill_values(result.extracted_text))
+    st.session_state["extraction_notice"] = "Text extraction completed."
+    st.session_state["extraction_warnings"] = []
+
+
+def _extract_and_autofill() -> None:
+    """Button callback that updates widget state before Streamlit renders it."""
+    upload = st.session_state.get("artwork_upload")
+    if upload is None:
+        return
+    try:
+        _load_artwork(upload)
+    except ValueError as exc:
+        st.session_state["extraction_error"] = str(exc)
+        st.session_state.pop("extraction_notice", None)
+    else:
+        st.session_state.pop("extraction_error", None)
+
+
+def _uploaded_rules(upload: Any, jurisdiction: str) -> list[RegulatoryRule]:
+    if upload is None:
+        return []
+    if upload.name.lower().endswith(".json"):
+        return parse_rules(upload.getvalue())
+    return ingest_rulebook_pdf_bytes(
+        upload.getvalue(), jurisdiction=jurisdiction, source_document=upload.name
+    )
+
+
+def _overall_status(statuses: list[FindingStatus]) -> str:
+    if FindingStatus.FAIL in statuses:
+        return "FAIL"
+    if FindingStatus.REVIEW in statuses:
+        return "HUMAN REVIEW"
+    return "PASS"
+
+
 def main() -> None:
     st.set_page_config(page_title="PackGuard AI", page_icon="📦")
     st.title("PackGuard AI")
-    st.caption("Deterministic packaging checks with source-backed rule candidates.")
-    st.info(
-        "Paste text produced by artwork extraction. This MVP does not perform "
-        "OCR or determine legal rule applicability."
+    st.caption(
+        "Upload packaging artwork, extract label data, retrieve source-backed "
+        "rules, and review findings."
     )
+    for key, value in _DEFAULTS.items():
+        st.session_state.setdefault(key, value)
+
+    st.subheader("1. Upload artwork")
+    artwork_upload = st.file_uploader(
+        "Artwork file",
+        type=["pdf", "png", "jpg", "jpeg", "webp"],
+        key="artwork_upload",
+    )
+    st.button(
+        "Extract text and auto-fill",
+        disabled=artwork_upload is None,
+        on_click=_extract_and_autofill,
+    )
+    if error := st.session_state.get("extraction_error"):
+        st.error(error)
+    if notice := st.session_state.get("extraction_notice"):
+        st.success(notice)
+    for warning in st.session_state.get("extraction_warnings", []):
+        st.warning(warning)
 
     with st.form("compliance-workflow"):
-        st.subheader("Artwork")
-        filename = st.text_input("Artwork filename", value="artwork.pdf")
-        page_count = st.number_input("Page count", min_value=1, value=1, step=1)
-        extracted_text = st.text_area("Extracted artwork text", height=180)
-
-        st.subheader("Approved product specification")
-        product_name = st.text_input("Product name")
-        category = st.text_input("Category")
-        net_quantity = st.text_input("Net quantity (optional)")
-        manufacturer = st.text_input("Manufacturer (optional)")
-        ingredient_text = st.text_area("Ingredients, one per line (optional)")
-
-        st.subheader("Rule retrieval")
-        jurisdiction = st.text_input("Jurisdiction")
-        rule_query = st.text_input("Rule query (optional)")
-        rulebook = st.file_uploader("Rulebook JSON (optional)", type="json")
+        st.subheader("2. Review extracted artwork and product details")
+        st.text_input("Artwork filename", key="artwork_filename")
+        st.number_input("Page count", min_value=1, step=1, key="artwork_pages")
+        st.text_area("Extracted artwork text", height=180, key="artwork_text")
+        st.text_input("Product name", key="product_name")
+        st.text_input("Category", key="category")
+        st.text_input("Brand name (optional)", key="brand_name")
+        st.text_input("Weight / net quantity (optional)", key="net_quantity")
+        st.text_input("Manufacturer (optional)", key="manufacturer")
+        st.text_input("Country of origin (optional)", key="country")
+        st.text_area("Ingredients, one per line (optional)", key="ingredients")
+        st.subheader("3. Retrieve relevant regulations")
+        st.text_input(
+            "Jurisdiction", key="jurisdiction", placeholder="e.g. India or IN"
+        )
+        st.text_input(
+            "Rule query (optional)",
+            key="rule_query",
+            placeholder="e.g. net quantity ingredients",
+        )
+        rulebook = st.file_uploader(
+            "Rulebook JSON or text PDF (optional)", type=["json", "pdf"]
+        )
         submitted = st.form_submit_button("Run compliance workflow")
 
     if not submitted:
         return
-
+    missing_required = [
+        label
+        for label, value in {
+            "Product name": st.session_state.product_name,
+            "Category": st.session_state.category,
+        }.items()
+        if not value.strip()
+    ]
+    if missing_required:
+        st.subheader("4. Decision")
+        st.warning("HUMAN REVIEW")
+        st.info(
+            "The uploaded artwork does not explicitly identify "
+            f"{', '.join(missing_required)}. Enter those values after reviewing "
+            "the extracted text, then run the workflow again."
+        )
+        return
     try:
-        rules = parse_rules(rulebook.getvalue()) if rulebook is not None else []
+        rules = _uploaded_rules(rulebook, st.session_state.jurisdiction)
         artwork = ArtworkData(
-            filename=filename,
-            page_count=int(page_count),
-            extracted_text=extracted_text,
+            filename=st.session_state.artwork_filename,
+            page_count=int(st.session_state.artwork_pages),
+            extracted_text=st.session_state.artwork_text,
         )
         product = ProductSpecification(
-            product_name=product_name,
-            category=category,
-            net_quantity=net_quantity or None,
-            manufacturer=manufacturer or None,
+            product_name=st.session_state.product_name,
+            category=st.session_state.category,
+            net_quantity=st.session_state.net_quantity or None,
+            brand_name=st.session_state.brand_name or None,
+            manufacturer=st.session_state.manufacturer or None,
+            country=st.session_state.country or None,
             ingredients=[
-                item.strip() for item in ingredient_text.splitlines() if item.strip()
+                x.strip()
+                for x in st.session_state.ingredients.splitlines()
+                if x.strip()
             ],
         )
-        workflow_result = run_compliance_workflow(
+        result = run_compliance_workflow(
             artwork=artwork,
             product=product,
             rules=rules,
-            jurisdiction=jurisdiction,
-            rule_query=rule_query or None,
+            jurisdiction=st.session_state.jurisdiction,
+            rule_query=st.session_state.rule_query or None,
         )
     except (
         UnicodeDecodeError,
@@ -93,32 +229,44 @@ def main() -> None:
         st.error(str(exc))
         return
 
-    report = build_compliance_report(workflow_result)
+    report = build_compliance_report(result)
+    overall = _overall_status([finding.status for finding in report.findings])
+    st.subheader("4. Decision")
+    (
+        st.success
+        if overall == "PASS"
+        else st.error
+        if overall == "FAIL"
+        else st.warning
+    )(overall)
+    st.caption(
+        "HUMAN REVIEW means text could not be extracted or a required value "
+        "needs verification."
+    )
     st.subheader("Compliance findings")
     st.json(
         [
             {
-                "check": finding.check_id,
-                "status": finding.status,
-                "severity": finding.severity or "",
-                "explanation": finding.explanation,
-                "evidence": " | ".join(finding.evidence),
+                "check": f.check_id,
+                "status": f.status,
+                "severity": f.severity or "",
+                "explanation": f.explanation,
+                "evidence": " | ".join(f.evidence),
             }
-            for finding in report.findings
+            for f in report.findings
         ]
     )
-
-    st.subheader("Candidate rules")
+    st.subheader("Retrieved candidate rules")
     st.json(
         [
             {
-                "rule": rule.rule_id,
-                "title": rule.title,
-                "source": rule.source_document,
-                "page": rule.source_page,
-                "section": rule.source_section,
+                "rule": r.rule_id,
+                "title": r.title,
+                "source": r.source_document,
+                "page": r.source_page,
+                "section": r.source_section,
             }
-            for rule in report.candidate_rules
+            for r in report.candidate_rules
         ]
     )
     st.download_button(

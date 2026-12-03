@@ -140,3 +140,48 @@ def ingest_rulebook_pdf(
     if not rules:
         raise ValueError(f"No extractable text rules found in PDF rulebook: {path}")
     return rules
+
+
+def ingest_rulebook_pdf_bytes(
+    data: bytes,
+    *,
+    jurisdiction: str,
+    source_document: str,
+    rule_id_prefix: str = "RULE",
+) -> list[RegulatoryRule]:
+    """Ingest an uploaded text PDF without writing it to disk."""
+    clean_jurisdiction = jurisdiction.strip()
+    if not clean_jurisdiction:
+        raise ValueError("Jurisdiction must be a non-empty string.")
+    try:
+        document: Any = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:
+        raise ValueError("Unable to open uploaded PDF rulebook.") from exc
+    rules: list[RegulatoryRule] = []
+    try:
+        for page_index in range(int(document.page_count)):
+            lines = [
+                line.strip()
+                for line in str(
+                    document.load_page(page_index).get_text("text")
+                ).splitlines()
+                if line.strip()
+            ]
+            for line in lines:
+                match = _SECTION_HEADING_RE.match(line)
+                rules.append(
+                    RegulatoryRule(
+                        rule_id=f"{rule_id_prefix}-{len(rules) + 1:03d}",
+                        title=(match.group(2).strip() if match else line)[:120],
+                        description=line,
+                        jurisdiction=clean_jurisdiction,
+                        source_document=source_document,
+                        source_page=page_index + 1,
+                        source_section=match.group(1).strip() if match else None,
+                    )
+                )
+    finally:
+        document.close()
+    if not rules:
+        raise ValueError("No extractable text rules found in uploaded PDF rulebook.")
+    return rules

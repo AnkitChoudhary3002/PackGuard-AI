@@ -8,5 +8,7 @@ class ProductSpecification(BaseModel):
     category: str = Field(min_length=1)
 
     net_quantity: str | None = None
+    brand_name: str | None = None
     manufacturer: str | None = None
+    country: str | None = None
     ingredients: list[str] = Field(default_factory=list)

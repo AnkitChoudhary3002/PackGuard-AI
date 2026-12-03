@@ -76,6 +76,8 @@ def validate_product_specification(
         checks.append(("PRODUCT-NET-QUANTITY", "net quantity", product.net_quantity))
     if product.manufacturer is not None:
         checks.append(("PRODUCT-MANUFACTURER", "manufacturer", product.manufacturer))
+    if product.country is not None:
+        checks.append(("PRODUCT-COUNTRY", "country of origin", product.country))
 
     if not artwork.extracted_text.strip():
         return [

@@ -1,4 +1,8 @@
-from packguard.models.artwork import ArtworkData
+from packguard.models.artwork import (
+    ArtworkData,
+    ArtworkPage,
+    ArtworkTextBlock,
+)
 from packguard.models.findings import (
     ComplianceFinding,
     FindingSeverity,
@@ -14,4 +18,6 @@ __all__ = [
     "FindingStatus",
     "ProductSpecification",
     "RegulatoryRule",
+    "ArtworkPage",
+    "ArtworkTextBlock",
 ]

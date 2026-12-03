@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .pyright/
 .ruff_cache/
+.test-tmp*/
 
 .env
 .env.*
