@@ -27,6 +27,8 @@ class ComplianceFinding(BaseModel):
 
     explanation: str = Field(min_length=1)
     evidence: list[str] = Field(default_factory=list)
+    similarity_score: float | None = Field(default=None, ge=0, le=1)
+    calibration_state: str | None = None
 
     artwork_page: int | None = Field(default=None, ge=1)
     artwork_bbox: tuple[float, float, float, float] | None = None

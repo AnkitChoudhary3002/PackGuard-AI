@@ -230,7 +230,11 @@ def main() -> None:
         return
 
     report = build_compliance_report(result)
-    overall = _overall_status([finding.status for finding in report.findings])
+    overall = (
+        report.decision.decision.value
+        if report.decision is not None
+        else _overall_status([finding.status for finding in report.findings])
+    )
     st.subheader("4. Decision")
     (
         st.success
@@ -240,9 +244,15 @@ def main() -> None:
         else st.warning
     )(overall)
     st.caption(
-        "HUMAN REVIEW means text could not be extracted or a required value "
-        "needs verification."
+        report.decision.rationale
+        if report.decision is not None
+        else (
+            "HUMAN REVIEW means text could not be extracted or a required "
+            "value needs verification."
+        )
     )
+    if report.selected_sources:
+        st.caption("Selected rule sources: " + ", ".join(report.selected_sources))
     st.subheader("Compliance findings")
     st.json(
         [
@@ -269,6 +279,40 @@ def main() -> None:
             for r in report.candidate_rules
         ]
     )
+    if report.rule_findings:
+        st.subheader("Rule evaluation findings")
+        st.caption(
+            "Semantic confidence is a retrieval similarity score (0–100%), "
+            "configured policy: below 40% = FAIL; 40%-70% = HUMAN REVIEW; "
+            "above 70% = PASS."
+        )
+        st.json(
+            [
+                {
+                    "rule": finding.rule_id or finding.check_id,
+                    "status": finding.status,
+                    "semantic probability": (
+                        f"{finding.similarity_score:.1%}"
+                        if finding.similarity_score is not None
+                        else "Deterministic check",
+                    ),
+                    "calibration": finding.calibration_state or "N/A",
+                    "explanation": finding.explanation,
+                }
+                for finding in report.rule_findings
+            ]
+        )
+        with st.expander("Rule evidence and source details"):
+            st.json(
+                [
+                    finding.model_dump(mode="json")
+                    for finding in report.rule_findings
+                ]
+            )
+    elif rules:
+        st.info("No rules matched the current artwork/query, so no score is available.")
+    else:
+        st.info("Upload a rulebook to calculate semantic probabilities.")
     st.download_button(
         "Download report JSON",
         data=report.to_json(),
