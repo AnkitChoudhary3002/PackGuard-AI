@@ -2,6 +2,8 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf
+from liteparse.parser import LiteParse
+from liteparse.types import ParseError
 
 from packguard.models.artwork import (
     ArtworkData,
@@ -70,6 +72,21 @@ def extract_pdf(
                     text_blocks=text_blocks,
                 )
             )
+
+    if not all_text:
+        try:
+            ocr_text = (
+                LiteParse(
+                    ocr_backend="ocria-nano",
+                    output_format="markdown",
+                )
+                .parse(pdf_path)
+                .text.strip()
+            )
+        except ParseError as exc:
+            raise ValueError(f"Unable to OCR PDF {display_name}: {exc}") from exc
+        if ocr_text:
+            all_text.append(ocr_text)
 
     return ArtworkData(
         filename=display_name,

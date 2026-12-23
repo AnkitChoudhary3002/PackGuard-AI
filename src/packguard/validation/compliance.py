@@ -13,6 +13,10 @@ from packguard.models import (
 
 _NON_ALPHANUMERIC_RE = re.compile(r"[^a-z0-9]+")
 _NUMERIC_UNIT_SPACE_RE = re.compile(r"(?<=\d)\s+(?=[a-z])")
+_COUNTRY_ALIASES = {
+    "united states": ("united states", "united states of america", "usa", "us"),
+    "india": ("india", "bharat"),
+}
 
 
 def _normalize(text: str) -> str:
@@ -22,6 +26,14 @@ def _normalize(text: str) -> str:
 
 def _contains(artwork_text: str, expected_value: str) -> bool:
     return _normalize(expected_value) in _normalize(artwork_text)
+
+
+def _contains_country(artwork_text: str, expected_country: str) -> bool:
+    """Match supported country aliases without treating short codes as substrings."""
+    expected = _normalize(expected_country)
+    aliases = _COUNTRY_ALIASES.get(expected, (expected,))
+    normalized_artwork = f" {_normalize(artwork_text)} "
+    return any(f" {_normalize(alias)} " in normalized_artwork for alias in aliases)
 
 
 def _matching_block(
@@ -63,7 +75,12 @@ def _match_finding(
     expected_value: str,
     artwork: ArtworkData,
 ) -> ComplianceFinding:
-    if _contains(artwork.extracted_text, expected_value):
+    matches = (
+        _contains_country(artwork.extracted_text, expected_value)
+        if check_id == "PRODUCT-COUNTRY"
+        else _contains(artwork.extracted_text, expected_value)
+    )
+    if matches:
         evidence, page_number, bbox = _observed_evidence(artwork, expected_value)
         return ComplianceFinding(
             check_id=check_id,

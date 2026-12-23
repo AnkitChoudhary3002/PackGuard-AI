@@ -1,8 +1,36 @@
 from __future__ import annotations
 
+from typing import Any
+
 from packguard.agents.orchestrator import ComplianceWorkflowResult
 from packguard.models import ArtworkData, ComplianceFinding, RegulatoryRule
 from packguard.validation import DecisionRecord
+
+ARTWORK_ANALYSIS_SCHEMA_VERSION = "1.0"
+
+
+def build_artwork_analysis(artwork: ArtworkData) -> dict[str, Any]:
+    """Build portable OCR evidence to anchor vision and RAG analysis.
+
+    The UI can add OpenRouter observations, but this extracted text remains the
+    source used to validate artwork citations.
+    """
+    return {
+        "schema_version": ARTWORK_ANALYSIS_SCHEMA_VERSION,
+        "filename": artwork.filename,
+        "page_count": artwork.page_count,
+        "extracted_text": artwork.extracted_text,
+        "pages": [
+            {
+                "page_number": page.page_number,
+                "text_blocks": [
+                    block.model_dump(mode="json") for block in page.text_blocks
+                ],
+            }
+            for page in artwork.pages
+        ],
+        "analysis_source": "current-text-extraction",
+    }
 
 
 class ComplianceReport(ComplianceWorkflowResult):
@@ -37,4 +65,6 @@ def build_compliance_report(
             if workflow_result.decision is not None
             else None
         ),
+        retrieval_method=workflow_result.retrieval_method,
+        workflow_warnings=list(workflow_result.workflow_warnings),
     )

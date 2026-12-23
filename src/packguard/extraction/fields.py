@@ -30,7 +30,9 @@ def _label_value(text: str, *labels: str) -> str:
 
 def _ingredients(text: str) -> tuple[str, ...]:
     match = re.search(
-        r"ingredients?\s*:\s*(.+?)(?=\n\s*\n|\n\s*(?:allergen|nutrition|storage|directions|manufactured|produced|packed)\b|$)",
+        r"ingredients?\s*:\s*(.+?)(?=\n\s*\n|(?:^|[\s\n])(?:allergen|nutrition|"
+        r"storage|directions|manufactured|produced|packed|once opened|"
+        r"keep (?:closed|refrigerated)|consume within|contains\b)|\Z)",
         text,
         re.IGNORECASE | re.DOTALL,
     )
@@ -38,7 +40,9 @@ def _ingredients(text: str) -> tuple[str, ...]:
         return ()
     ingredient_text = " ".join(match.group(1).split())
     return tuple(
-        item.strip(" .") for item in ingredient_text.split(",") if item.strip(" .")
+        item.strip(" .")
+        for item in ingredient_text.split(",")
+        if item.strip(" .") and not re.fullmatch(r"\d+", item.strip(" ."))
     )
 
 
@@ -47,7 +51,7 @@ def _product_name(text: str) -> str:
     if explicit_name:
         return explicit_name
 
-    candidates = [" ".join(line.split()).strip(" -:") for line in text.splitlines()]
+    candidates = [" ".join(line.split()).strip(" -:#") for line in text.splitlines()]
     # Design names are often stacked as separate uppercase lines on packaging.
     # Combine a short adjacent stack before considering single-line candidates.
     for start in range(len(candidates)):
@@ -137,8 +141,6 @@ def detect_label_fields(text: str) -> LabelFields:
         r"\bnutrition facts\b|\b%\s*daily value\b", clean_text, re.IGNORECASE
     ):
         jurisdiction = "United States"
-        if not country:
-            country = jurisdiction
 
     quantity_match = re.search(
         r"\bnet\s*(?:weight|wt\.?|quantity|contents?)\s*[:\-]?\s*"
@@ -147,11 +149,25 @@ def detect_label_fields(text: str) -> LabelFields:
         re.IGNORECASE,
     )
     if quantity_match is None:
-        quantity_match = re.search(
+        # Skip zero values and nutrition-panel lines when finding net weight.
+        for candidate in re.finditer(
             r"\b(\d+(?:[.,]\d+)?\s*(?:kg|g|mg|lb|lbs|oz|l|ml))\b",
             clean_text,
             re.IGNORECASE,
-        )
+        ):
+            before = clean_text[max(0, candidate.start() - 30) : candidate.start()]
+            num = re.match(r"\d+(?:[.,]\d+)?", candidate.group(1))
+            if num and float(num.group(0).replace(",", ".")) == 0:
+                continue
+            if not re.search(
+                r"(?:serving\s+size|total\s+fat|saturated\s+fat|trans\s+fat|"
+                r"cholesterol|sodium|carbohydrate|dietary\s+fi(?:l)?ber|"
+                r"sugars?|protein)\s*[\(:]?\s*$",
+                before,
+                re.IGNORECASE,
+            ):
+                quantity_match = candidate
+                break
     category = _label_value(clean_text, "category", "product category", "product type")
     if not category:
         category_match = re.search(

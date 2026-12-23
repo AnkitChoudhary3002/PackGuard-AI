@@ -15,8 +15,9 @@ from packguard.models import (
     ProductSpecification,
     RegulatoryRule,
 )
-from packguard.reporting import build_compliance_report
-from packguard.rules import ingest_rulebook_pdf_bytes
+from packguard.openrouter import OpenRouterClient, OpenRouterError
+from packguard.reporting import build_artwork_analysis, build_compliance_report
+from packguard.rules import ingest_rulebook_pdf_bytes, load_standard_rules
 
 _RULE_LIST_ADAPTER: TypeAdapter[list[RegulatoryRule]] = TypeAdapter(
     list[RegulatoryRule]
@@ -38,7 +39,7 @@ _DEFAULTS = {
 
 
 def autofill_values(extracted_text: str) -> dict[str, str]:
-    """Return non-empty form values detected from OCR or PDF text."""
+    """Return non-empty form values detected from extracted artwork text."""
     fields = detect_label_fields(extracted_text)
     return {
         key: value
@@ -78,6 +79,7 @@ def reset_workflow_state(state: MutableMapping[str, Any]) -> None:
         "extraction_notice",
         "extraction_warnings",
         "rulebook_upload",
+        "artwork_analysis",
     ):
         state.pop(key, None)
 
@@ -97,16 +99,55 @@ def _load_artwork(upload: Any) -> None:
         if name.lower().endswith(".pdf")
         else extract_image(data, name)
     )
+    analysis = build_artwork_analysis(result)
+    extracted_text = result.extracted_text
+    vision_text = ""
+    vision_analysis_used = False
+    warnings: list[str] = []
+    if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        vision_client = OpenRouterClient()
+        try:
+            vision = vision_client.analyze_image(data, name)
+        except OpenRouterError as exc:
+            warnings.append(f"Visual analysis unavailable: {exc}")
+            analysis["vision_error"] = str(exc)
+        else:
+            vision_text = vision.extracted_text.strip()
+            if vision_text:
+                vision_analysis_used = True
+                analysis["visual_analysis_source"] = "openrouter"
+            else:
+                message = "OpenRouter returned no text; OCR text is shown instead."
+                warnings.append(message)
+                analysis["vision_error"] = message
+            analysis["vision"] = {
+                "provider": "openrouter",
+                "model": vision_client.model,
+                "evidence": vision.model_dump(mode="json"),
+            }
+    else:
+        message = (
+            "PDF uploads use text extraction/OCR; image-level vision is not enabled."
+        )
+        warnings.append(message)
+        analysis["vision_warning"] = message
+    shown_text = vision_text if vision_analysis_used else extracted_text
     st.session_state.update(
         {
             "artwork_filename": name,
             "artwork_pages": result.page_count,
-            "artwork_text": result.extracted_text,
+            "artwork_text": shown_text,
+            "artwork_analysis": analysis,
         }
     )
-    st.session_state.update(autofill_values(result.extracted_text))
-    st.session_state["extraction_notice"] = "Text extraction completed."
-    st.session_state["extraction_warnings"] = []
+    # Autofill from the exact text shown so checks never mismatch the form.
+    st.session_state.update(autofill_values(shown_text))
+    st.session_state["extraction_notice"] = (
+        "Visual LLM analysis completed (OCR used as fallback for missing fields)."
+        if vision_analysis_used
+        else "Text extraction completed using OCR."
+    )
+    st.session_state["extraction_warnings"] = warnings
     st.session_state.pop("new_artwork_notice", None)
 
 
@@ -172,6 +213,16 @@ def main() -> None:
         st.info(notice)
     for warning in st.session_state.get("extraction_warnings", []):
         st.warning(warning)
+    if analysis := st.session_state.get("artwork_analysis"):
+        st.download_button(
+            "Download extracted artwork JSON",
+            data=json.dumps(analysis, indent=2),
+            file_name="artwork-analysis.json",
+            mime="application/json",
+        )
+        if vision := analysis.get("vision"):
+            with st.expander("Visual marks (symbols, colours, layout)", expanded=True):
+                st.json(vision["evidence"])
 
     with st.form("compliance-workflow"):
         st.subheader("2. Review extracted artwork and product details")
@@ -222,6 +273,8 @@ def main() -> None:
         return
     try:
         rules = _uploaded_rules(rulebook, st.session_state.jurisdiction)
+        if rulebook is None:
+            rules = load_standard_rules("data/rulebooks")
         artwork = ArtworkData(
             filename=st.session_state.artwork_filename,
             page_count=int(st.session_state.artwork_pages),
@@ -246,12 +299,20 @@ def main() -> None:
             rules=rules,
             jurisdiction=st.session_state.jurisdiction,
             rule_query=st.session_state.rule_query or None,
+            artwork_analysis=st.session_state.get("artwork_analysis"),
+            vector_index_path=(
+                "data/vector_db/openrouter-regulatory-index.json"
+                if rulebook is None
+                else None
+            ),
+            openrouter_client=OpenRouterClient(),
         )
     except (
         UnicodeDecodeError,
         json.JSONDecodeError,
         ValidationError,
         ValueError,
+        FileNotFoundError,
     ) as exc:
         st.error(str(exc))
         return
@@ -280,6 +341,9 @@ def main() -> None:
     )
     if report.selected_sources:
         st.caption("Selected rule sources: " + ", ".join(report.selected_sources))
+    st.caption(f"Rule retrieval: {report.retrieval_method}")
+    for warning in report.workflow_warnings:
+        st.warning(warning)
     st.subheader("Compliance findings")
     st.json(
         [
@@ -309,19 +373,18 @@ def main() -> None:
     if report.rule_findings:
         st.subheader("Rule evaluation findings")
         st.caption(
-            "Semantic confidence is a retrieval similarity score (0–100%), "
-            "configured policy: below 40% = FAIL; 40%-70% = HUMAN REVIEW; "
-            "above 70% = PASS."
+            "Retrieval relevance ranks source material; it is not a compliance "
+            "probability. Semantic-only rules require human review."
         )
         st.json(
             [
                 {
                     "rule": finding.rule_id or finding.check_id,
                     "status": finding.status,
-                    "semantic probability": (
+                    "retrieval relevance": (
                         f"{finding.similarity_score:.1%}"
                         if finding.similarity_score is not None
-                        else "Deterministic check",
+                        else "Deterministic check"
                     ),
                     "calibration": finding.calibration_state or "N/A",
                     "explanation": finding.explanation,
@@ -331,10 +394,7 @@ def main() -> None:
         )
         with st.expander("Rule evidence and source details"):
             st.json(
-                [
-                    finding.model_dump(mode="json")
-                    for finding in report.rule_findings
-                ]
+                [finding.model_dump(mode="json") for finding in report.rule_findings]
             )
     elif rules:
         st.info("No rules matched the current artwork/query, so no score is available.")

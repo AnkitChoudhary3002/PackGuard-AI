@@ -1,17 +1,25 @@
-
+# Python & virtual environments
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Tooling & test caches
 .pytest_cache/
 .pyright/
 .ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 .test-tmp*/
 
+# Environment & secrets
 .env
 .env.*
 
-!.env.example
-
+# Data inputs & generated vector indexes (keep directory structure)
 data/artwork/*
 !data/artwork/.gitkeep
 data/rulebooks/*
@@ -24,10 +32,13 @@ data/cases/*
 !data/cases/**/.gitkeep
 data/vector_db/
 
+# Outputs & logs
 outputs/*
+!outputs/.gitkeep
 *.log
 
+# Editor & OS files
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
-
-PackGuard-AI/

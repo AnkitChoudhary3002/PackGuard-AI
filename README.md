@@ -3,65 +3,108 @@
 **Evidence-backed packaging-artwork checks with source-traceable rule matching.**
 
 PackGuard AI extracts readable packaging text, compares it with approved product
-data, selects the relevant regulatory and company rules, and produces a
-reviewable JSON report. It is designed as a first-pass compliance aid, with
-every rule finding linked to its source and artwork evidence.
+data, retrieves relevant regulatory and company rules via RAG, evaluates them
+with an LLM, and produces a reviewable JSON report inside a Streamlit app. Every
+rule finding is linked to its source and artwork evidence.
 
-> PackGuard AI does not replace legal or regulatory review. Its semantic
-> thresholds are configured workflow policy, not statistically validated legal
-> probabilities.
+> PackGuard AI is a first-pass aid and does not replace legal or regulatory
+> review.
 
 ## What it does
 
-- Extracts text and text-block locations from PDFs and OCR-supported images.
+- Extracts text and text-block locations from PDFs (PyMuPDF) and OCR-supported
+  images/scanned PDFs (LiteParse with OCRia-nano).
 - Performs deterministic comparisons against product name, net quantity,
   manufacturer, country of origin, and ingredients.
 - Routes rule sources by market:
   - `India` / `IN` selects FSSAI rules plus every company rule.
   - `United States` / `USA` / `US` selects FDA rules plus every company rule.
-- Creates deterministic local hashed-vector embeddings for source-traceable
-  rule chunks and retrieves the most relevant artwork/rule matches.
-- Supports JSON-persisted local vector indexes when `vector_index_path` is
-  supplied to the Python workflow.
+- Embeds source-traceable rule chunks with Ollama embeddings and retrieves
+  relevant passages using a local JSON-persisted vector index (`data/vector_db/`).
+- Uses Ollama for raster image vision analysis and cited compliance findings.
 - Evaluates structured mandatory rule conditions for licence number, net
   quantity, ingredients, allergens, and manufacturer address.
-- Shows source sets, candidate rules, rule evidence, semantic probability,
-  calibration state, and final rationale in Streamlit and report JSON.
+- Validates every model citation against extracted artwork text and retrieved
+  rule text before recording a finding.
+- Records the reason, evidence, source citation, retrieval method, and any
+  provider fallback in the downloadable JSON report.
 
 ## Decision policy
 
-Deterministic product and structured-rule checks remain part of every final
-decision. For semantic rules, the configured score policy is:
-
-| Semantic probability | Result |
-| --- | --- |
-| Below 40% | `FAIL` |
-| 40% through 70%, inclusive | `HUMAN REVIEW` |
-| Above 70% | `PASS` |
-
-The displayed score is a local retrieval-similarity score used by this policy.
-It should be validated and recalibrated against labelled compliance decisions
-before it is treated as a measured probability.
+Deterministic product and structured-rule checks remain authoritative.
+Retrieved semantic rules are assessed by Ollama, but a `PASS` or `FAIL` is
+recorded only when both the artwork quote and rule quote are verified against
+their source text. Missing, invalid, or unavailable evidence produces
+`HUMAN REVIEW`; retrieval similarity is never treated as compliance proof.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    artwork["Artwork PDF or image"] --> extraction["PDF extraction / OCR"]
-    extraction --> product["Artwork text and product data"]
-    product --> product_checks["Deterministic product checks"]
+    subgraph Streamlit["Streamlit UI (src/packguard/ui.py)"]
+        upload["Upload artwork & rulebook"]
+        extract["PDF extraction / OCRia-nano"]
+        form["Product details & jurisdiction"]
+        report["Review findings & JSON download"]
+    end
 
-    market["Jurisdiction"] --> router["FSSAI or FDA router"]
-    company["Company rules"] --> router
-    rulebook["JSON or text-PDF rulebook"] --> chunks["Source-traceable rule chunks"]
-    chunks --> router
-    router --> vector["Local vector retrieval"]
-    product --> vector
-    vector --> rule_checks["Structured + semantic rule evaluation"]
+    subgraph RAG["RAG (src/packguard/rules/)"]
+        loader["Rulebook loader (JSON / PDF)"]
+        router["Market router (FSSAI / FDA + Company)"]
+        index["Local vector index (data/vector_db/)"]
+        retrieve["Rule retrieval"]
+    end
 
-    product_checks --> decision["PASS / FAIL / HUMAN REVIEW"]
-    rule_checks --> decision
-    decision --> report["Streamlit output + JSON report"]
+    subgraph LLM["LLM & Vision (Ollama)"]
+        embed["Ollama embeddings"]
+        vision["Artwork vision analysis"]
+        semantic["Cited compliance evaluation"]
+    end
+
+    upload --> extract
+    extract --> form
+    upload --> vision
+
+    form -->|"jurisdiction & query"| router
+    loader --> router
+    router --> embed
+    embed --> index
+    index --> retrieve
+
+    retrieve -->|"candidate rules"| semantic
+    vision -->|"visual evidence"| semantic
+    extract -->|"artwork text"| semantic
+
+    form -->|"deterministic checks"| decision["Decision Engine: PASS / FAIL / HUMAN REVIEW"]
+    semantic -->|"verified citations"| decision
+    decision --> report
+```
+
+## Project structure
+
+```text
+PackGuard-AI/
+├── data/
+│   ├── artwork/          # Sample packaging PDFs and images
+│   ├── cases/            # Case-specific inputs and supporting evidence
+│   ├── product_specs/    # Approved product specifications
+│   ├── rulebooks/        # Bundled FDA, FSSAI, and company rulebooks
+│   ├── samples/          # Sample upload templates
+│   └── vector_db/        # Local JSON-persisted vector indexes
+├── src/
+│   ├── packguard/
+│   │   ├── agents/       # Compliance workflow orchestration
+│   │   ├── extraction/   # PDF, image/OCR, and label field extraction
+│   │   ├── models/       # Pydantic contracts (artwork, product, findings)
+│   │   ├── rules/        # Rulebook loading, routing, vector index, retrieval
+│   │   ├── validation/   # Deterministic and semantic citation checks
+│   │   ├── ollama.py     # Ollama chat, vision, and embeddings client
+│   │   ├── reporting.py  # Artwork analysis and JSON report builder
+│   │   └── ui.py         # Streamlit application entrypoint
+│   └── packguard_ai/
+├── pyproject.toml
+├── requirements.txt
+└── README.md
 ```
 
 ## Tech stack
@@ -71,27 +114,46 @@ flowchart LR
 | Application UI | Streamlit |
 | Models and validation | Python 3.11+, Pydantic |
 | PDF extraction | PyMuPDF |
-| Image OCR | Tesseract OCR via pytesseract |
-| Image preprocessing | Pillow |
-| Local semantic retrieval | Deterministic hashed-vector index |
+| Image and scanned-PDF OCR | LiteParse with OCRia-nano |
+| Image handling | Pillow |
+| RAG / Semantic retrieval | Ollama embeddings + local JSON vector index |
+| LLM and artwork vision | Ollama |
 | Dependency management | uv |
-| Quality checks | pytest, Ruff, Pyright |
+| Quality checks | Ruff, Pyright |
 
 ## Getting started
 
 ### Prerequisites
 
-Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later. For PNG,
-JPG, JPEG, or WEBP artwork, install
-[Tesseract OCR](https://github.com/tesseract-ocr/tesseract). PDF text
-extraction does not require Tesseract.
+Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later.
 
 ### Install and run
 
 ```powershell
 uv sync
+uv run python -c "from liteparse import models; models.pull('ocria-nano')"
 uv run streamlit run src/packguard/ui.py
 ```
+
+The OCRia model and ONNX Runtime are downloaded once by the `models.pull`
+command. Raster-image uploads and scanned PDFs use that local model after
+installation; PDFs with selectable text keep using the existing text extractor.
+
+### Configure Ollama
+
+Make sure [Ollama](https://ollama.com/) is installed and running locally, and
+pull your chat/vision and embedding models. Then create a `.env` file in the
+project root:
+
+```text
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=your_ollama_vision_model
+OLLAMA_EMBEDDING_MODEL=your_ollama_embedding_model
+```
+
+`OLLAMA_MODEL` must name an image-capable model that supports structured JSON
+output. `OLLAMA_EMBEDDING_MODEL` selects the model used to build and query the
+RAG index. `.env` is ignored by Git.
 
 ### Run a review
 
@@ -101,12 +163,12 @@ uv run streamlit run src/packguard/ui.py
 4. Optionally provide a rule query to focus retrieval.
 5. Upload a JSON or text-PDF rulebook.
 6. Select **Run compliance workflow**.
-7. Review the overall decision, deterministic findings, selected sources,
-   semantic probabilities, and source evidence. Download the JSON report when
-   needed.
+7. Review the decision, findings, source citations, and any fallback warnings.
+   Download the JSON report when needed.
 
-If no rulebook is uploaded, the app still runs product-specification checks,
-but it cannot calculate semantic rule probabilities.
+If no rulebook is uploaded, the app loads bundled FDA, FSSAI, and company
+sources. When Ollama is unavailable, OCRia text and deterministic product
+checks remain available; semantic findings are marked for human review.
 
 ## Rulebook JSON format
 
@@ -154,15 +216,20 @@ States regulatory rules.
 ## Python workflow
 
 Use `run_compliance_workflow` directly when integrating PackGuard AI into
-another service. Pass a `vector_index_path` to persist the local rule index.
+another service. Pass an `OllamaClient` and `vector_index_path` to enable
+Ollama embeddings and persist the local rule index.
 
 ```python
+from packguard.ollama import OllamaClient
+from packguard.agents import run_compliance_workflow
+
 result = run_compliance_workflow(
     artwork=artwork,
     product=product,
     rules=rules,
     jurisdiction="India",
-    vector_index_path="data/rulebooks/local-index.json",
+    ollama_client=OllamaClient(),
+    vector_index_path="data/vector_db/regulatory-index.json",
 )
 
 print(result.decision)
@@ -177,7 +244,6 @@ review evidence can be grouped under `data/cases/<case-id>/`. See
 ## Development
 
 ```powershell
-uv run pytest
 uv run ruff check .
 uv run pyright
 ```

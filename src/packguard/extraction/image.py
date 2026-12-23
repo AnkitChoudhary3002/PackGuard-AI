@@ -3,33 +3,16 @@ from __future__ import annotations
 import re
 from io import BytesIO
 from pathlib import Path
-from typing import cast
+from tempfile import TemporaryDirectory
 
-import pytesseract  # type: ignore[import-untyped]
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
+from liteparse.parser import LiteParse
+from liteparse.types import ParseError
+from PIL import Image, UnidentifiedImageError
 
 from packguard.models import ArtworkData
 
-_WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9%]+")
 _SHORT_LABEL_VALUES = {"g", "kg", "mg", "ml", "l", "%", "₹"}
-
-
-def _prepare_for_ocr(image: Image.Image) -> Image.Image:
-    """Improve legibility of small packaging text before Tesseract OCR."""
-    normalized = ImageOps.exif_transpose(image)
-    grayscale = ImageOps.autocontrast(normalized.convert("L"))
-    enlarged = grayscale.resize(
-        (grayscale.width * 2, grayscale.height * 2), Image.Resampling.LANCZOS
-    )
-    denoised = enlarged.filter(ImageFilter.MedianFilter(size=3))
-    return ImageEnhance.Contrast(denoised).enhance(1.75)
-
-
-def _configure_tesseract() -> None:
-    """Use the standard Windows install location when it is not on PATH."""
-    if _WINDOWS_TESSERACT.is_file():
-        pytesseract.pytesseract.tesseract_cmd = str(_WINDOWS_TESSERACT)
 
 
 def _is_ocr_noise_line(line: str) -> bool:
@@ -58,26 +41,28 @@ def _clean_ocr_text(text: str) -> str:
 
 
 def extract_image(data: bytes, filename: str) -> ArtworkData:
-    """Extract text from an uploaded raster artwork image using OCR."""
+    """Extract text from an uploaded raster artwork image using LiteParse OCR."""
     try:
         with Image.open(BytesIO(data)) as image:
-            _configure_tesseract()
-            # Packaging is a sparse, multi-column layout rather than one text
-            # block. PSM 11 avoids interpreting panel borders as characters.
-            raw_text = cast(
-                str,
-                pytesseract.image_to_string(  # type: ignore[reportUnknownMemberType]
-                    _prepare_for_ocr(image),
-                    config="--oem 3 --psm 11 -c preserve_interword_spaces=1",
-                ),
-            )
+            if image.format is None:
+                raise ValueError(f"Unable to read image: {filename}")
+
+            with TemporaryDirectory() as temp_dir:
+                image_path = Path(temp_dir) / f"artwork.{image.format.lower()}"
+                image_path.write_bytes(data)
+                raw_text = (
+                    LiteParse(
+                        ocr_backend="ocria-nano",
+                        output_format="markdown",
+                    )
+                    .parse(image_path)
+                    .text
+                )
             text = _clean_ocr_text(raw_text)
     except UnidentifiedImageError as exc:
         raise ValueError(f"Unable to read image: {filename}") from exc
-    except pytesseract.TesseractNotFoundError as exc:
-        raise ValueError(
-            "Tesseract OCR is not installed or is not available on the system path."
-        ) from exc
+    except ParseError as exc:
+        raise ValueError(f"Unable to OCR image {filename}: {exc}") from exc
     except OSError as exc:
         raise ValueError(f"Unable to read image: {filename}") from exc
 
